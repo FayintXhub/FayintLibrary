@@ -1,0 +1,2775 @@
+-- =====================================================
+-- Fayint v3.1  (Fayint x ModernV2)
+-- Perubahan dari v3.0:
+--  [CHG]  Gradient HANYA di teks (sapuan warna keluar-masuk). Tab, tombol,
+--         slider, switch, logo, border = solid ala Fayint biasa.
+--  [NEW]  Ikon dari https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua
+--         -> icon = "wheat" / "swords" / "settings" (tanpa emoji)
+--  [CHG]  Tab sekarang SIDEBAR vertikal di kiri, konten di kanan (landscape).
+--         Kartu user pindah ke bawah sidebar.
+--  [NEW]  win:createTabs({...}) langsung membuat sidebar + halaman + scroll
+--  [FIX]  theme tidak lagi menimpa opts.colors; MenuIcon:SetAlwaysVisible
+-- =====================================================
+
+local Fayint = {}
+Fayint.__index = Fayint
+Fayint.Version = "3.1"
+
+-- ============================
+-- SERVICES
+-- ============================
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+local player = Players.LocalPlayer
+
+-- ============================
+-- KONSTANTA
+-- ============================
+local DEFAULT_COLORS = {
+    GlassBg = Color3.fromRGB(20, 20, 30),
+    GlassBorder = Color3.fromRGB(255, 100, 130),
+    TextPrimary = Color3.fromRGB(255, 255, 255),
+    TextSecondary = Color3.fromRGB(200, 180, 200),
+    AccentRed = Color3.fromRGB(255, 70, 90),   -- warna solid utama (tab aktif, tombol, slider, switch)
+    AccentDark = Color3.fromRGB(180, 40, 60),
+    Success = Color3.fromRGB(80, 220, 100),
+    Gold = Color3.fromRGB(255, 200, 80),
+    CardBg = Color3.fromRGB(30, 25, 40),
+    CopyNormal = Color3.fromRGB(35, 160, 35),
+    ResetNormal = Color3.fromRGB(200, 60, 60),
+    -- Warna sapuan gradient TEKS saja
+    Accent = Color3.fromRGB(255, 160, 190),
+    Accent2 = Color3.fromRGB(255, 70, 110),
+}
+
+Fayint.Themes = {
+    Sakura = {
+        AccentRed = Color3.fromRGB(255, 70, 90), AccentDark = Color3.fromRGB(180, 40, 60),
+        Accent = Color3.fromRGB(255, 160, 190), Accent2 = Color3.fromRGB(255, 70, 110),
+        GlassBorder = Color3.fromRGB(255, 100, 130),
+    },
+    Ocean = {
+        AccentRed = Color3.fromRGB(40, 120, 230), AccentDark = Color3.fromRGB(25, 80, 170),
+        Accent = Color3.fromRGB(120, 215, 255), Accent2 = Color3.fromRGB(0, 160, 255),
+        GlassBorder = Color3.fromRGB(80, 180, 255),
+    },
+    Emerald = {
+        AccentRed = Color3.fromRGB(30, 170, 110), AccentDark = Color3.fromRGB(20, 120, 80),
+        Accent = Color3.fromRGB(150, 255, 190), Accent2 = Color3.fromRGB(40, 220, 130),
+        GlassBorder = Color3.fromRGB(90, 230, 150),
+    },
+    Sunset = {
+        AccentRed = Color3.fromRGB(255, 110, 60), AccentDark = Color3.fromRGB(190, 70, 40),
+        Accent = Color3.fromRGB(255, 215, 100), Accent2 = Color3.fromRGB(255, 150, 60),
+        GlassBorder = Color3.fromRGB(255, 150, 80),
+    },
+}
+
+local LAYOUT = {
+    TITLEBAR_Y = 6,
+    TITLEBAR_H = 50,
+    SIDEBAR_W = 132,
+    USERCARD_H = 46,
+    TAB_H = 34,
+    PAD = 4, -- ruang di sekeliling Main supaya UIStroke tidak terpotong CanvasGroup
+}
+
+local BORDER_CYCLE = {
+    Color3.fromRGB(150, 150, 150),
+    Color3.fromRGB(50, 50, 50),
+    Color3.fromRGB(150, 150, 150),
+    Color3.fromRGB(255, 255, 255),
+}
+
+local ANIM_STEP = 1 / 30
+local MAX_NOTIFS = 5
+local DRAG_THRESHOLD = 5
+local ICON_URL = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua"
+
+-- ============================
+-- UTIL
+-- ============================
+local function create(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props or {}) do
+        o[k] = v
+    end
+    if parent then
+        o.Parent = parent
+    end
+    return o
+end
+
+local function corner(radius, parent)
+    return create("UICorner", { CornerRadius = UDim.new(0, radius) }, parent)
+end
+
+local function tween(obj, info, props)
+    local t = TweenService:Create(obj, info, props)
+    t:Play()
+    return t
+end
+
+local function merge(base, override)
+    local out = table.clone(base)
+    if override then
+        for k, v in pairs(override) do
+            out[k] = v
+        end
+    end
+    return out
+end
+
+local function isPointer(input)
+    return input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function mountGui(sg)
+    local ok = pcall(function()
+        sg.Parent = (typeof(gethui) == "function" and gethui()) or CoreGui
+    end)
+    if not ok or not sg.Parent then
+        sg.Parent = player:WaitForChild("PlayerGui")
+    end
+end
+
+local function removeOld(name)
+    local candidates = { CoreGui, player:FindFirstChildOfClass("PlayerGui") }
+    pcall(function()
+        if typeof(gethui) == "function" then
+            table.insert(candidates, gethui())
+        end
+    end)
+    for _, p in ipairs(candidates) do
+        pcall(function()
+            local old = p:FindFirstChild(name)
+            if old then old:Destroy() end
+        end)
+        pcall(function()
+            local oldNotif = p:FindFirstChild(name .. "Notif")
+            if oldNotif then oldNotif:Destroy() end
+        end)
+    end
+end
+
+local function iconField(t, ...)
+    for _, k in ipairs({ ... }) do
+        if t[k] ~= nil then return t[k] end
+    end
+    return nil
+end
+
+local function toImageString(v)
+    v = tostring(v)
+    if v:match("://") then return v end
+    return "rbxassetid://" .. v
+end
+
+local function isImageSource(v)
+    if type(v) == "number" then return true end
+    if type(v) ~= "string" then return false end
+    return v:match("^%d+$") ~= nil or v:match("://") ~= nil
+end
+
+local function toColor3(v)
+    if typeof(v) == "Color3" then return v end
+    if type(v) == "string" then
+        local ok, c = pcall(Color3.fromHex, v)
+        if ok then return c end
+    end
+    return nil
+end
+
+local WHITE = Color3.new(1, 1, 1)
+
+-- Gradient teks: putih -> sapuan warna accent -> putih.
+-- Offset dianimasikan bolak-balik, jadi sapuan warna "keluar-masuk" lewat teks.
+local function textSeq(C)
+    return ColorSequence.new({
+        ColorSequenceKeypoint.new(0, WHITE),
+        ColorSequenceKeypoint.new(0.28, WHITE),
+        ColorSequenceKeypoint.new(0.45, C.Accent:Lerp(WHITE, 0.15)),
+        ColorSequenceKeypoint.new(0.55, C.Accent2),
+        ColorSequenceKeypoint.new(0.72, WHITE),
+        ColorSequenceKeypoint.new(1, WHITE),
+    })
+end
+
+-- ============================
+-- ICON LIBRARY (Footagesus/Icons Main-v2.lua)
+-- ============================
+local Icons = {}
+local ICON_ALIAS = {
+    home = "house",
+    close = "x",
+    cog = "settings",
+    gear = "settings",
+    sword = "sword",
+    refresh = "refresh-cw",
+    reset = "rotate-ccw",
+}
+local warnedIcons = {}
+
+do
+    local ok, res = pcall(function()
+        return loadstring(game:HttpGet(ICON_URL))()
+    end)
+    if ok and type(res) == "table" then
+        if type(res.Icons) == "table" then res = res.Icons end
+        Icons = res
+    else
+        warn("[Fayint] Gagal memuat icon library: " .. tostring(res))
+    end
+end
+
+local function resolveIcon(name)
+    if type(name) ~= "string" then return nil end
+    local key = name:lower()
+    key = key:gsub("^lucide[%-:_]", "")
+    key = key:gsub("_", "-")
+    local v = Icons[key]
+    if v == nil and ICON_ALIAS[key] then v = Icons[ICON_ALIAS[key]] end
+    if type(v) == "table" then
+        v = v.Image or v.image or v.id or v.Id or v[1]
+    end
+    if v == nil then return nil end
+    return tostring(v)
+end
+
+local function looksLikeIconName(v)
+    return type(v) == "string" and v:match("^[%a%d%-_:]+$") ~= nil and not v:match("^%d+$")
+end
+
+function Fayint.SetIcons(tbl)
+    if type(tbl) == "table" then Icons = tbl end
+end
+
+function Fayint.GetIcon(name)
+    return resolveIcon(name)
+end
+
+-- ============================
+-- FILE SYSTEM (aman kalau executor tidak punya fungsi file)
+-- ============================
+local FS = {}
+do
+    local mem = {}
+    local native = type(writefile) == "function" and type(readfile) == "function"
+        and type(isfile) == "function" and type(isfolder) == "function"
+        and type(makefolder) == "function" and type(listfiles) == "function"
+    FS.native = native
+
+    function FS.folder(p)
+        if native and not isfolder(p) then pcall(makefolder, p) end
+    end
+    function FS.write(p, c)
+        if native then return (pcall(writefile, p, c)) end
+        mem[p] = c
+        return true
+    end
+    function FS.read(p)
+        if native then
+            if isfile(p) then
+                local ok, r = pcall(readfile, p)
+                if ok then return r end
+            end
+            return nil
+        end
+        return mem[p]
+    end
+    function FS.exists(p)
+        if native then return isfile(p) end
+        return mem[p] ~= nil
+    end
+    function FS.delete(p)
+        if native then
+            if type(delfile) == "function" and isfile(p) then pcall(delfile, p) end
+        else
+            mem[p] = nil
+        end
+    end
+    function FS.list(folder, ext)
+        local out = {}
+        local function take(name)
+            if name and name:sub(-#ext) == ext then
+                table.insert(out, name:sub(1, -#ext - 1))
+            end
+        end
+        if native then
+            local ok, files = pcall(listfiles, folder)
+            if ok then
+                for _, f in ipairs(files) do
+                    take(tostring(f):match("([^/\\]+)$"))
+                end
+            end
+        else
+            for p in pairs(mem) do
+                local d, n = p:match("^(.*)/([^/]+)$")
+                if d == folder then take(n) end
+            end
+        end
+        table.sort(out)
+        return out
+    end
+end
+
+-- ============================
+-- UTIL PUBLIK
+-- ============================
+function Fayint.GetGameName()
+    local ok, result = pcall(function()
+        return MarketplaceService:GetProductInfo(game.PlaceId).Name
+    end)
+    return ok and result or "Unknown Game"
+end
+
+function Fayint.GetExecutorName()
+    local name = "Unknown"
+    if type(identifyexecutor) == "function" then
+        local ok, result = pcall(identifyexecutor)
+        if ok then name = result end
+    elseif type(getexecutorname) == "function" then
+        local ok, result = pcall(getexecutorname)
+        if ok then name = result end
+    end
+    return name
+end
+
+local function avatarContentId(userId)
+    return string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", userId)
+end
+
+-- ============================
+-- KONSTRUKTOR
+-- ============================
+--[[
+opts = {
+  name, title, subtitle, width (540), height (340), toggleKey, onClose, dots,
+  logo = "zap" (nama ikon), logoColor, showUserInfo,
+  colors = { AccentRed=, Accent=, Accent2=, ... }, theme = "Sakura"|"Ocean"|"Emerald"|"Sunset",
+  font = "Montserrat" | Enum.Font.Code | Font.new(...),
+  textGradient = true,
+  menuIcon = false | { size=46, draggable=true, alwaysVisible=true, image="zap", iconColor=, bg=, strokeThickness= },
+  config   = false | { folder=, file="Default", autoLoad=true, autoSave=true, interval=5 },
+}
+]]
+function Fayint.new(opts)
+    opts = opts or {}
+
+    do
+        local env = (getgenv and getgenv()) or _G
+        env.__FayintActive = env.__FayintActive or {}
+        local existing = env.__FayintActive[opts.name or "Fayint"]
+        if existing then
+            pcall(function() existing:destroy() end)
+        end
+    end
+
+    local self = setmetatable({}, Fayint)
+
+    local base = DEFAULT_COLORS
+    if type(opts.theme) == "string" and Fayint.Themes[opts.theme] then
+        base = merge(base, Fayint.Themes[opts.theme])
+    end
+    self.Colors = merge(base, opts.colors)
+
+    self.name = opts.name or "Fayint"
+    self.title = opts.title or "FAYINT"
+    self.subtitle = opts.subtitle or "by FayintXCode"
+    self.toggleKey = opts.toggleKey or Enum.KeyCode.Insert
+    self.onClose = opts.onClose
+    self.dotCount = opts.dots or 40
+    self.logoOpt = opts.logo
+    self.logoColorOpt = opts.logoColor
+    self.showUserInfo = opts.showUserInfo ~= false
+    self.textGradient = opts.textGradient ~= false
+    self.menuIconOpt = opts.menuIcon
+
+    self.width = opts.width or 540
+    self.height = opts.height or 340
+
+    self.visible = true
+    self._conns = {}
+    self._visToken = 0
+    self._notifs = {}
+    self._notifOrder = 0
+    self._destroyed = false
+    self._tg = {}          -- text gradients
+    self._strokes = {}     -- stroke yang ikut warna tema
+    self._themeCbs = {}
+    self._font = nil
+
+    self.Flags = {}
+    self.PendingFlags = {}
+    self._cfgCallbacks = {}
+
+    self:_buildGui()
+    self:_buildWindow()
+    self:_buildBorder()
+    self:_buildDots()
+    self:_buildTitleBar()
+    self:_buildPerfStats()
+    self:_buildBody()
+    self:_buildMenuIcon()
+    self:_setupInput()
+    self:_startLoop()
+    self:_applyTheme()
+
+    -- intro fade
+    self.window.GroupTransparency = 1
+    tween(self.window, TweenInfo.new(0.32, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+        GroupTransparency = 0,
+    })
+
+    if opts.font then self:SetFont(opts.font) end
+    self:_initConfig(opts.config)
+
+    local env = (getgenv and getgenv()) or _G
+    env.__FayintActive[self.name] = self
+
+    return self
+end
+
+function Fayint:_connect(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(self._conns, c)
+    return c
+end
+
+function Fayint:_onTheme(fn)
+    table.insert(self._themeCbs, fn)
+end
+
+-- ============================
+-- GRADIENT TEKS
+-- ============================
+function Fayint:_label(props, parent, gradient)
+    local l = create("TextLabel", props, parent)
+    if gradient then self:_textGradient(l) end
+    return l
+end
+
+function Fayint:_textGradient(label)
+    label.TextColor3 = WHITE -- gradient mengalikan warna teks, jadi dasarnya putih
+    local g = create("UIGradient", {
+        Name = "FayintTG",
+        Color = textSeq(self.Colors),
+        Enabled = self.textGradient,
+    }, label)
+    table.insert(self._tg, g)
+    return g
+end
+
+function Fayint:SetTextGradient(state)
+    self.textGradient = state and true or false
+    for _, g in ipairs(self._tg) do
+        if g.Parent then g.Enabled = self.textGradient end
+    end
+end
+
+-- stroke yang warnanya ikut tema (GlassBorder)
+function Fayint:_gStroke(parent, transparency, thickness)
+    local s = create("UIStroke", {
+        Color = self.Colors.GlassBorder,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0.5,
+    }, parent)
+    table.insert(self._strokes, s)
+    return s
+end
+
+function Fayint:setTheme(theme)
+    if type(theme) == "string" then theme = Fayint.Themes[theme] end
+    if type(theme) ~= "table" then return end
+    for k, v in pairs(theme) do
+        local c = toColor3(v)
+        if c then self.Colors[k] = c end
+    end
+    self:_applyTheme()
+end
+
+function Fayint:_applyTheme()
+    local C = self.Colors
+    for i = #self._tg, 1, -1 do
+        local g = self._tg[i]
+        if g.Parent then g.Color = textSeq(C) else table.remove(self._tg, i) end
+    end
+    for i = #self._strokes, 1, -1 do
+        local s = self._strokes[i]
+        if s.Parent then s.Color = C.GlassBorder else table.remove(self._strokes, i) end
+    end
+    if self.dots then
+        for _, d in ipairs(self.dots) do d.frame.BackgroundColor3 = C.Accent2 end
+    end
+    for _, fn in ipairs(self._themeCbs) do pcall(fn, C) end
+end
+
+-- ============================
+-- FONT
+-- ============================
+function Fayint:_resolveFont(cfg)
+    if typeof(cfg) == "Font" then return cfg end
+    if typeof(cfg) == "EnumItem" then
+        local ok, f = pcall(Font.fromEnum, cfg)
+        if ok then return f end
+        return nil
+    end
+    if cfg == nil or cfg == "" then return nil end
+    local src = tostring(cfg)
+    if src:match("^%d+$") then
+        src = "rbxassetid://" .. src
+    elseif not src:find("rbxasset://", 1, true) and not src:find("rbxassetid://", 1, true) and not src:match("^https?://") then
+        src = "rbxasset://fonts/families/" .. src .. ".json"
+    end
+    local ok, f = pcall(Font.new, src, Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+    if ok then return f end
+    return nil
+end
+
+function Fayint:_applyFont(o)
+    local f = self._font
+    if not f then return end
+    if not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return end
+    local weight = Enum.FontWeight.Regular
+    pcall(function() weight = o.FontFace.Weight end)
+    pcall(function() o.FontFace = Font.new(f.Family, weight, f.Style) end)
+end
+
+function Fayint:SetFont(cfg)
+    local f = self:_resolveFont(cfg)
+    if not f then return nil end
+    self._font = f
+    for _, o in ipairs(self.sg:GetDescendants()) do self:_applyFont(o) end
+    if self._notifGui then
+        for _, o in ipairs(self._notifGui:GetDescendants()) do self:_applyFont(o) end
+    end
+    return f
+end
+Fayint.setFont = Fayint.SetFont
+
+-- ============================
+-- BUILD
+-- ============================
+function Fayint:_buildGui()
+    removeOld(self.name)
+    self.sg = create("ScreenGui", {
+        Name = self.name,
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        DisplayOrder = 999999,
+    })
+    mountGui(self.sg)
+
+    self.root = create("Frame", {
+        Name = "Root",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+    }, self.sg)
+
+    self:_connect(self.root:GetPropertyChangedSignal("AbsoluteSize"), function()
+        self:_rescale()
+    end)
+    self:_connect(self.sg.DescendantAdded, function(o)
+        self:_applyFont(o)
+    end)
+end
+
+function Fayint:_rescale()
+    if not self.uiScale then return end
+    local vp = self.root.AbsoluteSize
+    if vp.X == 0 or vp.Y == 0 then
+        local cam = workspace.CurrentCamera
+        vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    end
+    local pad = LAYOUT.PAD * 2
+    self.uiScale.Scale = math.clamp(math.min((vp.X - 18) / (self.width + pad), (vp.Y - 18) / (self.height + pad)), 0.4, 1)
+    if self.MenuIcon then self.MenuIcon._refresh() end
+end
+
+function Fayint:_buildWindow()
+    local C = self.Colors
+    local pad = LAYOUT.PAD
+
+    -- Holder = target drag. Shadow ada DI LUAR CanvasGroup supaya tidak ke-clip.
+    local holder = create("Frame", {
+        Name = "Holder",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(self.width + pad * 2, self.height + pad * 2),
+        BackgroundTransparency = 1,
+    }, self.root)
+    self.holder = holder
+    self.uiScale = create("UIScale", {}, holder)
+
+    self.shadows = {}
+    for _, s in ipairs({ { 14, 0.84, 24 }, { 8, 0.72, 21 } }) do
+        local sh = create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(1, s[1] - pad * 2, 1, s[1] - pad * 2),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = s[2],
+            BorderSizePixel = 0,
+            ZIndex = 0,
+        }, holder)
+        corner(s[3], sh)
+        table.insert(self.shadows, { frame = sh, base = s[2] })
+    end
+
+    local window = create("CanvasGroup", {
+        Name = "Window",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 1,
+    }, holder)
+    corner(22, window)
+    self.window = window
+
+    local main = create("Frame", {
+        Name = "Main",
+        Position = UDim2.fromOffset(pad, pad),
+        Size = UDim2.new(1, -pad * 2, 1, -pad * 2),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.15,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 1,
+    }, window)
+    corner(18, main)
+    self.main = main
+
+    local glass = create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = WHITE,
+        BackgroundTransparency = 0.95,
+        BorderSizePixel = 0,
+        ZIndex = 1,
+    }, main)
+    corner(18, glass)
+
+    self:_rescale()
+end
+
+function Fayint:_buildBorder()
+    -- Border solid, warnanya berputar mengikuti BORDER_CYCLE (tanpa gradient)
+    self.border = create("UIStroke", {
+        Thickness = 2.5,
+        Color = BORDER_CYCLE[1],
+        Transparency = 0.4,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, self.main)
+end
+
+function Fayint:_buildDots()
+    local holder = create("Frame", {
+        Name = "Dots",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        ZIndex = 0,
+    }, self.main)
+
+    self.dots = table.create(self.dotCount)
+    for i = 1, self.dotCount do
+        local x, y = math.random(), math.random()
+        local f = create("Frame", {
+            Size = UDim2.fromOffset(math.random(1, 3), math.random(1, 3)),
+            Position = UDim2.fromScale(x, y),
+            BackgroundColor3 = self.Colors.Accent2,
+            BorderSizePixel = 0,
+        }, holder)
+        corner(8, f)
+        self.dots[i] = {
+            frame = f, x = x, y = y,
+            vx = (math.random() - 0.5) * 0.36,
+            vy = (math.random() - 0.5) * 0.36,
+            p = math.random() * 2,
+        }
+    end
+end
+
+function Fayint:_buildGridIcon(parent, size, color)
+    size = size or 14
+    local holder = create("Frame", {
+        Size = UDim2.fromOffset(size, size),
+        BackgroundTransparency = 1,
+    }, parent)
+    local cell = (size - 2) / 2
+    for _, p in ipairs({ { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } }) do
+        local dot = create("Frame", {
+            Size = UDim2.fromOffset(cell, cell),
+            Position = UDim2.fromOffset(p[1] * (cell + 2), p[2] * (cell + 2)),
+            BackgroundColor3 = color,
+            BorderSizePixel = 0,
+        }, holder)
+        corner(2, dot)
+    end
+    return holder
+end
+
+-- Icon: nama dari icon library ("wheat"), asset id / rbxassetid, tabel {image=...}, atau teks/emoji (fallback)
+function Fayint:_makeIcon(iconOpt, extraOpts)
+    if iconOpt == nil or iconOpt == "" then return nil end
+    extraOpts = extraOpts or {}
+    local C = self.Colors
+    local tint = toColor3(extraOpts.color)
+
+    if type(iconOpt) == "table" then
+        local src = iconField(iconOpt, "image", "Image", "id", "Id")
+        if not src and iconOpt.name then src = resolveIcon(iconOpt.name) end
+        local rectOffset = iconField(iconOpt, "rectOffset", "ImageRectOffset")
+        local rectSize = iconField(iconOpt, "rectSize", "ImageRectSize")
+        local col = toColor3(iconField(iconOpt, "color", "Color"))
+
+        local img = create("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = src and toImageString(src) or "",
+            ImageColor3 = col or tint or C.TextPrimary,
+            ScaleType = Enum.ScaleType.Fit,
+        })
+        if rectOffset then img.ImageRectOffset = rectOffset end
+        if rectSize then img.ImageRectSize = rectSize end
+        return img
+    elseif isImageSource(iconOpt) then
+        return create("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = toImageString(iconOpt),
+            ImageColor3 = tint or C.TextPrimary,
+            ScaleType = Enum.ScaleType.Fit,
+        })
+    elseif looksLikeIconName(iconOpt) then
+        local asset = resolveIcon(iconOpt)
+        if not asset then
+            if not warnedIcons[iconOpt] then
+                warnedIcons[iconOpt] = true
+                warn("[Fayint] Icon tidak ditemukan: '" .. tostring(iconOpt) .. "'")
+            end
+            return nil
+        end
+        return create("ImageLabel", {
+            BackgroundTransparency = 1,
+            Image = toImageString(asset),
+            ImageColor3 = tint or C.TextPrimary,
+            ScaleType = Enum.ScaleType.Fit,
+        })
+    else
+        return create("TextLabel", {
+            BackgroundTransparency = 1,
+            Text = tostring(iconOpt),
+            TextColor3 = tint or C.TextPrimary,
+            Font = Enum.Font.GothamBold,
+            TextScaled = true,
+        })
+    end
+end
+
+function Fayint:_buildLogo(parent)
+    local C = self.Colors
+    local box = create("Frame", {
+        Size = UDim2.fromOffset(32, 32),
+        Position = UDim2.new(0, 8, 0.5, -16),
+        BackgroundColor3 = C.AccentRed,
+        BackgroundTransparency = 0.15,
+        ZIndex = 4,
+    }, parent)
+    corner(8, box)
+    self:_onTheme(function(c) box.BackgroundColor3 = c.AccentRed end)
+
+    local icon = self:_makeIcon(self.logoOpt or "zap", { color = self.logoColorOpt })
+        or self:_makeIcon("⚡", { color = self.logoColorOpt })
+    icon.AnchorPoint = Vector2.new(0.5, 0.5)
+    icon.Position = UDim2.fromScale(0.5, 0.5)
+    icon.Size = UDim2.new(1, -12, 1, -12)
+    icon.ZIndex = 5
+    icon.Parent = box
+    return box, icon
+end
+
+function Fayint:setLogo(logo, color)
+    self.logoOpt = logo
+    if color ~= nil then self.logoColorOpt = color end
+    if self.logo then self.logo:Destroy() end
+    self.logo, self.logoIcon = self:_buildLogo(self.titleBar)
+    if self.MenuIcon then self.MenuIcon:SetIcon(logo) end
+end
+
+-- return: shift, icon
+function Fayint:_prefixIcon(container, label, iconOpt, iconColor, iconSize)
+    local icon = self:_makeIcon(iconOpt, { color = iconColor })
+    if not icon then return 0, nil end
+    iconSize = iconSize or 16
+
+    icon.Size = UDim2.fromOffset(iconSize, iconSize)
+    icon.Position = UDim2.new(label.Position.X.Scale, label.Position.X.Offset, 0.5, -iconSize / 2)
+    icon.ZIndex = (label.ZIndex or 5)
+    icon.Parent = container
+
+    local shift = iconSize + 6
+    label.Position = UDim2.new(label.Position.X.Scale, label.Position.X.Offset + shift, label.Position.Y.Scale, label.Position.Y.Offset)
+    label.Size = UDim2.new(label.Size.X.Scale, label.Size.X.Offset - shift, label.Size.Y.Scale, label.Size.Y.Offset)
+    return shift, icon
+end
+
+function Fayint:_buildTitleBar()
+    local C = self.Colors
+    local tb = create("Frame", {
+        Name = "TitleBar",
+        Size = UDim2.new(1, -16, 0, LAYOUT.TITLEBAR_H),
+        Position = UDim2.new(0, 8, 0, LAYOUT.TITLEBAR_Y),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.3,
+        ZIndex = 3,
+    }, self.main)
+    corner(14, tb)
+    self.titleBar = tb
+
+    self.logo, self.logoIcon = self:_buildLogo(tb)
+
+    self.titleLabel = self:_label({
+        Size = UDim2.new(1, -170, 0, 20),
+        Position = UDim2.new(0, 48, 0, 7),
+        BackgroundTransparency = 1,
+        Text = self.title,
+        TextColor3 = C.TextPrimary,
+        TextSize = 13,
+        Font = Enum.Font.GothamBlack,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 4,
+    }, tb, true)
+
+    self.subLabel = create("TextLabel", {
+        Size = UDim2.new(1, -170, 0, 14),
+        Position = UDim2.new(0, 48, 0, 28),
+        BackgroundTransparency = 1,
+        Text = self.subtitle,
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.Gotham,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 4,
+    }, tb)
+
+    -- Minimize = sembunyikan window, MenuIcon tetap ada untuk memunculkan lagi
+    self.minBtn = create("TextButton", {
+        Size = UDim2.fromOffset(26, 26),
+        Position = UDim2.new(1, -62, 0.5, -13),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.5,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 5,
+    }, tb)
+    corner(8, self.minBtn)
+    local grid = self:_buildGridIcon(self.minBtn, 14, C.TextSecondary)
+    grid.Position = UDim2.new(0.5, -7, 0.5, -7)
+    grid.ZIndex = 6
+
+    self.closeBtn = create("TextButton", {
+        Size = UDim2.fromOffset(26, 26),
+        Position = UDim2.new(1, -32, 0.5, -13),
+        BackgroundColor3 = Color3.fromRGB(255, 70, 90),
+        BackgroundTransparency = 0.3,
+        Text = "",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+        AutoButtonColor = false,
+        ZIndex = 5,
+    }, tb)
+    corner(8, self.closeBtn)
+    local xIcon = self:_makeIcon("x", { color = C.TextPrimary })
+    if xIcon then
+        xIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+        xIcon.Position = UDim2.fromScale(0.5, 0.5)
+        xIcon.Size = UDim2.fromOffset(14, 14)
+        xIcon.ZIndex = 6
+        xIcon.Parent = self.closeBtn
+    else
+        self.closeBtn.Text = "X"
+    end
+
+    self:_connect(self.minBtn.MouseButton1Click, function() self:hide() end)
+    self:_connect(self.closeBtn.MouseButton1Click, function()
+        if self.onClose then pcall(self.onClose) end
+        self:destroy()
+    end)
+
+    self:_drag(tb, self.holder, { margin = 40 })
+end
+
+-- Kartu user di bagian bawah sidebar
+function Fayint:_buildUserCard(parent)
+    local C = self.Colors
+    local card = create("Frame", {
+        Name = "UserCard",
+        Size = UDim2.new(1, -12, 0, LAYOUT.USERCARD_H),
+        Position = UDim2.new(0, 6, 1, -(LAYOUT.USERCARD_H + 6)),
+        BackgroundColor3 = C.CardBg,
+        BackgroundTransparency = 0.3,
+        ZIndex = 4,
+    }, parent)
+    corner(10, card)
+    self:_gStroke(card, 0.6)
+
+    local avatar = create("ImageLabel", {
+        Size = UDim2.fromOffset(30, 30),
+        Position = UDim2.new(0, 7, 0.5, -15),
+        BackgroundColor3 = C.CardBg,
+        Image = avatarContentId(player.UserId),
+        ZIndex = 5,
+    }, card)
+    corner(15, avatar)
+    self:_gStroke(avatar, 0.4)
+
+    local shown = (player.DisplayName ~= "" and player.DisplayName) or player.Name
+
+    local nameLabel = self:_label({
+        Size = UDim2.new(1, -46, 0, 16),
+        Position = UDim2.new(0, 42, 0, 7),
+        BackgroundTransparency = 1,
+        Text = shown,
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, card, true)
+
+    local mapLabel = create("TextLabel", {
+        Size = UDim2.new(1, -46, 0, 13),
+        Position = UDim2.new(0, 42, 0, 24),
+        BackgroundTransparency = 1,
+        Text = Fayint.GetGameName(),
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.Gotham,
+        TextSize = 8,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 5,
+    }, card)
+
+    self.userCard, self.avatarImg, self.nameLabel, self.mapLabel = card, avatar, nameLabel, mapLabel
+    return card
+end
+
+-- Body = sidebar tab (kiri) + area konten (kanan)
+function Fayint:_buildBody()
+    local C = self.Colors
+    local top = LAYOUT.TITLEBAR_Y + LAYOUT.TITLEBAR_H + 8
+    local bodyH = self.height - top - 8
+    local sbW = LAYOUT.SIDEBAR_W
+    self.bodyH = bodyH
+
+    local sidebar = create("Frame", {
+        Name = "Sidebar",
+        Position = UDim2.fromOffset(8, top),
+        Size = UDim2.fromOffset(sbW, bodyH),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.4,
+        ZIndex = 3,
+    }, self.main)
+    corner(12, sidebar)
+    self:_gStroke(sidebar, 0.6)
+    self.sidebar = sidebar
+
+    local listH = bodyH
+    if self.showUserInfo then
+        listH = bodyH - LAYOUT.USERCARD_H - 12
+    end
+
+    local list = create("ScrollingFrame", {
+        Name = "TabList",
+        Size = UDim2.new(1, 0, 0, listH),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = C.Accent2,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 4,
+    }, sidebar)
+    create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6),
+        PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+    }, list)
+    self:_onTheme(function(c) list.ScrollBarImageColor3 = c.Accent2 end)
+    self.tabList = list
+
+    if self.showUserInfo then
+        self:_buildUserCard(sidebar)
+    end
+
+    self.content = create("Frame", {
+        Name = "Content",
+        Position = UDim2.fromOffset(8 + sbW + 8, top),
+        Size = UDim2.new(1, -(sbW + 24), 0, bodyH),
+        BackgroundTransparency = 1,
+        ZIndex = 3,
+    }, self.main)
+end
+
+function Fayint:_buildPerfStats()
+    local C = self.Colors
+    local label = create("TextLabel", {
+        Name = "PerfStats",
+        Size = UDim2.fromOffset(72, 14),
+        Position = UDim2.new(1, -98, 0, 3),
+        BackgroundTransparency = 1,
+        Text = "-- FPS",
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 4,
+    }, self.titleBar)
+    self.perfLabel = label
+
+    local acc = 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        acc += dt
+        if acc < 0.5 then return end
+        acc = 0
+        local fps = math.floor(1 / math.max(dt, 1e-4) + 0.5)
+        local ping = 0
+        pcall(function()
+            ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+        end)
+        label.Text = string.format("%d FPS | %dms", fps, ping)
+    end)
+end
+
+-- ============================
+-- DRAG & TRACK
+-- ============================
+function Fayint:_drag(handle, target, opt)
+    opt = opt or {}
+    local dragging, moved = false, false
+    local dragInput, startMouse, startCenter
+
+    self:_connect(handle.InputBegan, function(input)
+        if not isPointer(input) then return end
+        dragging, moved = true, false
+        dragInput, startMouse = input, input.Position
+        startCenter = target.AbsolutePosition + target.AbsoluteSize / 2
+    end)
+
+    self:_connect(UserInputService.InputChanged, function(input)
+        if not dragging then return end
+        local isMove = input.UserInputType == Enum.UserInputType.MouseMovement
+            or (input.UserInputType == Enum.UserInputType.Touch and input == dragInput)
+        if not isMove then return end
+
+        local delta = input.Position - startMouse
+        if not moved and delta.Magnitude < DRAG_THRESHOLD then return end
+        moved = true
+        if opt.canDrag and not opt.canDrag() then return end
+
+        local parent = target.Parent
+        local ps, pp = parent.AbsoluteSize, parent.AbsolutePosition
+        local half = target.AbsoluteSize / 2
+        local mx, my = opt.margin or half.X, opt.margin or half.Y
+        local cx = math.clamp(startCenter.X + delta.X, pp.X + mx, pp.X + ps.X - mx)
+        local cy = math.clamp(startCenter.Y + delta.Y, pp.Y + my, pp.Y + ps.Y - my)
+        target.Position = UDim2.fromOffset(cx - pp.X, cy - pp.Y)
+    end)
+
+    self:_connect(UserInputService.InputEnded, function(input)
+        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            dragging = false
+            if not moved and opt.onClick then opt.onClick() end
+        end
+    end)
+end
+
+function Fayint:_track(area, fn)
+    local active, activeInput = false, nil
+    self:_connect(area.InputBegan, function(input)
+        if isPointer(input) then
+            active, activeInput = true, input
+            fn(input.Position)
+        end
+    end)
+    self:_connect(UserInputService.InputChanged, function(input)
+        if not active then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or (input.UserInputType == Enum.UserInputType.Touch and input == activeInput) then
+            fn(input.Position)
+        end
+    end)
+    self:_connect(UserInputService.InputEnded, function(input)
+        if active and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            active = false
+        end
+    end)
+end
+
+-- ============================
+-- MENU ICON (bulat-kotak, bisa di-drag, tap = toggle UI)
+-- ============================
+function Fayint:_buildMenuIcon()
+    local cfg = self.menuIconOpt
+    if cfg == false then return end
+    if type(cfg) ~= "table" then cfg = {} end
+    local C = self.Colors
+    local win = self
+
+    local icon = {
+        _size = cfg.size or 46,
+        _draggable = cfg.draggable ~= false,
+        _always = cfg.alwaysVisible ~= false,
+        Visible = false,
+    }
+    local token = 0
+    local bg = toColor3(cfg.bg) or C.GlassBg
+
+    local root = create("Frame", {
+        Name = "MenuIcon",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 15 + icon._size / 2, 0.5, 0),
+        Size = UDim2.fromOffset(icon._size, icon._size),
+        BackgroundColor3 = bg,
+        BackgroundTransparency = 1,
+        Active = true,
+        Visible = false,
+        ZIndex = 50,
+    }, self.root)
+    local rootCorner = create("UICorner", { CornerRadius = UDim.new(0, math.floor(icon._size * 0.28)) }, root)
+    local stroke = create("UIStroke", {
+        Color = C.GlassBorder,
+        Thickness = cfg.strokeThickness or 1.8,
+        Transparency = 1,
+    }, root)
+    self:_onTheme(function(c) stroke.Color = c.GlassBorder end)
+    local pop = create("UIScale", { Scale = 0.4 }, root)
+
+    local content, tprop
+    local function buildContent(src, color)
+        if content then content:Destroy() end
+        local col = color or cfg.iconColor or self.logoColorOpt
+        content = self:_makeIcon(src or self.logoOpt or "zap", { color = col })
+            or self:_makeIcon("⚡", { color = col })
+        content.AnchorPoint = Vector2.new(0.5, 0.5)
+        content.Position = UDim2.fromScale(0.5, 0.5)
+        content.Size = UDim2.fromScale(0.6, 0.6)
+        content.ZIndex = 51
+        tprop = content:IsA("ImageLabel") and "ImageTransparency" or "TextTransparency"
+        content[tprop] = icon.Visible and 0 or 1
+        content.Parent = root
+    end
+    buildContent(cfg.image)
+
+    function icon._refresh()
+        local s = math.clamp(self.uiScale.Scale, 0.75, 1)
+        local px = icon._size * s
+        root.Size = UDim2.fromOffset(px, px)
+        rootCorner.CornerRadius = UDim.new(0, math.floor(px * 0.28))
+    end
+
+    function icon:SetVisible(v)
+        v = v and true or false
+        if icon.Visible == v and root.Visible == v then return end
+        icon.Visible = v
+        token += 1
+        local my = token
+        if v then
+            root.Visible = true
+            pop.Scale = 0.4
+            tween(pop, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+            tween(root, TweenInfo.new(0.25), { BackgroundTransparency = 0.12 })
+            tween(stroke, TweenInfo.new(0.25), { Transparency = 0.15 })
+            tween(content, TweenInfo.new(0.3), { [tprop] = 0 })
+        else
+            tween(pop, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.4 })
+            tween(root, TweenInfo.new(0.22), { BackgroundTransparency = 1 })
+            tween(stroke, TweenInfo.new(0.22), { Transparency = 1 })
+            local t = tween(content, TweenInfo.new(0.2), { [tprop] = 1 })
+            t.Completed:Once(function()
+                if token == my and not icon.Visible then root.Visible = false end
+            end)
+        end
+    end
+
+    function icon:Pulse(windowVisible)
+        if not icon.Visible then return end
+        tween(pop, TweenInfo.new(0.1), { Scale = windowVisible and 0.85 or 1.15 })
+        task.delay(0.12, function()
+            if root.Parent then
+                tween(pop, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+            end
+        end)
+    end
+
+    function icon:SetIcon(src) buildContent(src) end
+    function icon:SetIconColor(c) c = toColor3(c); if c then buildContent(cfg.image, c) end end
+    function icon:SetBGColor(c) c = toColor3(c); if c then root.BackgroundColor3 = c end end
+    function icon:SetDraggable(v) icon._draggable = v and true or false end
+    function icon:SetSize(n) icon._size = tonumber(n) or icon._size; icon._refresh() end
+    function icon:SetAlwaysVisible(v)
+        icon._always = v and true or false
+        win:_syncMenuIcon()
+    end
+    icon.Root = root
+
+    self.MenuIcon = icon
+
+    function self:_syncMenuIcon()
+        icon:SetVisible(icon._always or not self.visible)
+    end
+
+    self:_drag(root, root, {
+        canDrag = function() return icon._draggable end,
+        onClick = function() self:toggle() end,
+    })
+
+    icon._refresh()
+    task.delay(0.35, function()
+        if not self._destroyed then self:_syncMenuIcon() end
+    end)
+end
+
+-- ============================
+-- INPUT / LOOP
+-- ============================
+function Fayint:_setupInput()
+    self:_connect(UserInputService.InputBegan, function(input, gameProcessed)
+        if gameProcessed then return end
+        if input.KeyCode == self.toggleKey then
+            self:toggle()
+        end
+    end)
+end
+
+function Fayint:_startLoop()
+    local acc = 0
+    self:_connect(RunService.Heartbeat, function(dt)
+        acc += dt
+        if acc < ANIM_STEP then return end
+        local step = acc
+        acc = 0
+        local now = os.clock()
+
+        if not self.visible or not self.holder.Visible then return end
+
+        -- border solid berganti warna pelan
+        local seg = now / 1.5
+        local base = math.floor(seg)
+        local a = seg - base
+        a = a * a * (3 - 2 * a)
+        local i = base % #BORDER_CYCLE + 1
+        local j = i % #BORDER_CYCLE + 1
+        self.border.Color = BORDER_CYCLE[i]:Lerp(BORDER_CYCLE[j], a)
+        self.border.Thickness = 3 + 0.5 * math.sin(now * math.pi)
+
+        -- sapuan gradient teks: keluar-masuk (bolak-balik) lewat teks
+        if self.textGradient then
+            local off = Vector2.new(math.sin(now * 1.4), 0)
+            for k = #self._tg, 1, -1 do
+                local g = self._tg[k]
+                if g.Parent then g.Offset = off else table.remove(self._tg, k) end
+            end
+        end
+
+        for _, d in ipairs(self.dots) do
+            d.x = (d.x + d.vx * step) % 1
+            d.y = (d.y + d.vy * step) % 1
+            d.frame.Position = UDim2.fromScale(d.x, d.y)
+            d.frame.BackgroundTransparency = 0.5 + 0.15 * math.sin(now * 2 + d.p)
+        end
+    end)
+end
+
+-- ============================
+-- SHOW / HIDE
+-- ============================
+function Fayint:show()
+    if self._destroyed or self.visible then return end
+    self.visible = true
+    self._visToken += 1
+
+    self.holder.Visible = true
+    local ti = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    self.window.GroupTransparency = 1
+    tween(self.window, ti, { GroupTransparency = 0 })
+    for _, s in ipairs(self.shadows) do
+        s.frame.BackgroundTransparency = 1
+        tween(s.frame, ti, { BackgroundTransparency = s.base })
+    end
+
+    if self.MenuIcon then
+        self.MenuIcon:Pulse(true)
+        self:_syncMenuIcon()
+    end
+end
+
+function Fayint:hide()
+    if self._destroyed or not self.visible then return end
+    self.visible = false
+    self._visToken += 1
+    local token = self._visToken
+
+    local ti = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    local t = tween(self.window, ti, { GroupTransparency = 1 })
+    for _, s in ipairs(self.shadows) do
+        tween(s.frame, ti, { BackgroundTransparency = 1 })
+    end
+    t.Completed:Once(function()
+        if self._visToken == token and not self.visible and not self._destroyed then
+            self.holder.Visible = false
+        end
+    end)
+
+    if self.MenuIcon then
+        self.MenuIcon:Pulse(false)
+        self:_syncMenuIcon()
+    end
+end
+
+function Fayint:setVisible(state)
+    if state then self:show() else self:hide() end
+end
+
+function Fayint:toggle()
+    self:setVisible(not self.visible)
+end
+
+function Fayint:setMinimized(state)
+    self:setVisible(not state)
+end
+
+-- ============================
+-- NOTIFIKASI
+-- ============================
+function Fayint:_getNotifHolder()
+    if self._notifGui and self._notifGui.Parent then
+        return self._notifHolder
+    end
+    local g = create("ScreenGui", {
+        Name = self.name .. "Notif",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        DisplayOrder = 1000000,
+    })
+    mountGui(g)
+    local holder = create("Frame", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -20, 0, 20),
+        Size = UDim2.new(0, 280, 1, -40),
+        BackgroundTransparency = 1,
+    }, g)
+    create("UIListLayout", {
+        Padding = UDim.new(0, 8),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+    }, holder)
+    self._notifGui, self._notifHolder = g, holder
+    g.DescendantAdded:Connect(function(o) self:_applyFont(o) end)
+    return holder
+end
+
+function Fayint:notify(title, text, notifType, duration)
+    if self._destroyed then return end
+    local C = self.Colors
+    local holder = self:_getNotifHolder()
+
+    while #self._notifs >= MAX_NOTIFS do
+        local old = table.remove(self._notifs, 1)
+        if old then old:Destroy() end
+    end
+
+    local col = notifType == "success" and C.Success or (notifType == "error" and C.AccentRed or C.Gold)
+    local iconName = notifType == "success" and "circle-check" or (notifType == "error" and "circle-alert" or "info")
+    local fallback = notifType == "success" and "✓" or (notifType == "error" and "!" or "i")
+
+    self._notifOrder += 1
+    local wrapper = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 60),
+        BackgroundTransparency = 1,
+        LayoutOrder = self._notifOrder,
+    }, holder)
+
+    local card = create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        Position = UDim2.fromOffset(320, 0),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+    }, wrapper)
+    corner(12, card)
+    create("UIStroke", { Thickness = 1.5, Color = col, Transparency = 0.3 }, card)
+
+    local ic = self:_makeIcon(iconName, { color = col })
+    if ic then
+        ic.Size = UDim2.fromOffset(24, 24)
+        ic.Position = UDim2.new(0, 14, 0.5, -12)
+        ic.Parent = card
+    else
+        create("TextLabel", {
+            Size = UDim2.fromOffset(32, 32),
+            Position = UDim2.new(0, 12, 0.5, -16),
+            BackgroundTransparency = 1,
+            Text = fallback,
+            TextColor3 = col,
+            Font = Enum.Font.GothamBold,
+            TextSize = 22,
+        }, card)
+    end
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -56, 0, 24),
+        Position = UDim2.new(0, 52, 0, 8),
+        BackgroundTransparency = 1,
+        Text = tostring(title or ""),
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, card)
+    create("TextLabel", {
+        Size = UDim2.new(1, -56, 0, 20),
+        Position = UDim2.new(0, 52, 0, 32),
+        BackgroundTransparency = 1,
+        Text = tostring(text or ""),
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.Gotham,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, card)
+
+    table.insert(self._notifs, wrapper)
+    tween(card, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Position = UDim2.fromOffset(0, 0) })
+
+    local dismissed = false
+    task.delay(duration or 2.5, function()
+        if dismissed or not wrapper.Parent then return end
+        dismissed = true
+        local i = table.find(self._notifs, wrapper)
+        if i then table.remove(self._notifs, i) end
+        local t = tween(card, TweenInfo.new(0.25), { Position = UDim2.fromOffset(320, 0) })
+        t.Completed:Once(function() wrapper:Destroy() end)
+    end)
+end
+
+-- ============================
+-- CONFIG (SAVE / LOAD)
+-- ============================
+local function encodeValue(v)
+    if typeof(v) == "Color3" then return { __color = v:ToHex() } end
+    return v
+end
+
+local function decodeValue(v)
+    if type(v) == "table" and v.__color then
+        return toColor3(v.__color) or Color3.new(1, 1, 1)
+    end
+    return v
+end
+
+local function cleanName(n)
+    n = (tostring(n or ""):gsub("[^%w_%-%s]", ""))
+    n = n:match("^%s*(.-)%s*$") or ""
+    return n:sub(1, 24)
+end
+
+function Fayint:_register(flag, obj)
+    if flag == nil then return end
+    flag = tostring(flag)
+    obj.Flag = flag
+    self.Flags[flag] = obj
+    local pending = self.PendingFlags[flag]
+    if pending ~= nil then
+        self.PendingFlags[flag] = nil
+        task.spawn(function() obj.Set(pending, true) end)
+    end
+end
+
+function Fayint:_configPath(name)
+    return self.configFolder .. "/" .. name .. ".json"
+end
+
+function Fayint:_collectConfig()
+    local data = {}
+    for k, v in pairs(self.PendingFlags) do data[k] = encodeValue(v) end
+    for flag, obj in pairs(self.Flags) do
+        local ok, v = pcall(obj.Get)
+        if ok and v ~= nil then data[flag] = encodeValue(v) end
+    end
+    return data
+end
+
+function Fayint:_writeConfig(name)
+    local ok, json = pcall(function() return HttpService:JSONEncode(self:_collectConfig()) end)
+    if not ok then return false end
+    return FS.write(self:_configPath(name), json)
+end
+
+function Fayint:ListConfigs()
+    if not self.configEnabled then return {} end
+    return FS.list(self.configFolder, ".json")
+end
+
+function Fayint:_cfgChanged()
+    for _, fn in ipairs(self._cfgCallbacks) do pcall(fn) end
+end
+
+function Fayint:SaveConfig(name, overwrite, silent)
+    if not self.configEnabled then return false end
+    name = cleanName(name ~= nil and name or self.configSelected)
+    if name == "" then
+        if not silent then self:notify("Config", "Nama config tidak valid", "error") end
+        return false
+    end
+    if overwrite == false and FS.exists(self:_configPath(name)) then
+        if not silent then self:notify("Config", name .. " sudah ada", "error") end
+        return false
+    end
+    local ok = self:_writeConfig(name)
+    if ok then
+        self.configSelected = name
+        if not silent then self:notify("Config", "Disimpan: " .. name, "success") end
+        self:_cfgChanged()
+    elseif not silent then
+        self:notify("Config", "Gagal menyimpan", "error")
+    end
+    return ok
+end
+
+function Fayint:LoadConfig(name, silent)
+    if not self.configEnabled then return false end
+    name = cleanName(name ~= nil and name or self.configSelected)
+    local raw = FS.read(self:_configPath(name))
+    if not raw then
+        if not silent then self:notify("Config", name .. " tidak ditemukan", "error") end
+        return false
+    end
+    local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok or type(data) ~= "table" then
+        if not silent then self:notify("Config", "File config rusak", "error") end
+        return false
+    end
+    for flag, v in pairs(data) do
+        v = decodeValue(v)
+        local obj = self.Flags[flag]
+        if obj then
+            task.spawn(function() obj.Set(v, true) end)
+        else
+            self.PendingFlags[flag] = v
+        end
+    end
+    self.configSelected = name
+    if not silent then self:notify("Config", "Dimuat: " .. name, "success") end
+    self:_cfgChanged()
+    return true
+end
+
+function Fayint:DeleteConfig(name)
+    if not self.configEnabled then return false end
+    name = cleanName(name)
+    if name == "" then return false end
+    FS.delete(self:_configPath(name))
+    self:notify("Config", "Dihapus: " .. name, "success")
+    self:_cfgChanged()
+    return true
+end
+
+function Fayint:SetAutoSave(state)
+    self.configAutoSave = state and true or false
+end
+
+function Fayint:_initConfig(cfg)
+    if cfg == false then
+        self.configEnabled = false
+        return
+    end
+    if type(cfg) ~= "table" then cfg = {} end
+    self.configEnabled = true
+    self.configFolder = cfg.folder or ("Fayint_" .. self.name)
+    self.configSelected = cleanName(cfg.file or "Default")
+    if self.configSelected == "" then self.configSelected = "Default" end
+    self.configAutoSave = cfg.autoSave ~= false
+    FS.folder(self.configFolder)
+
+    task.delay(cfg.loadDelay or 0.6, function()
+        if self._destroyed then return end
+        if cfg.autoLoad ~= false and FS.exists(self:_configPath(self.configSelected)) then
+            self:LoadConfig(self.configSelected, true)
+        end
+        task.spawn(function()
+            while not self._destroyed do
+                task.wait(cfg.interval or 5)
+                if self._destroyed then break end
+                if self.configAutoSave and next(self.Flags) ~= nil then
+                    self:_writeConfig(self.configSelected)
+                end
+            end
+        end)
+    end)
+end
+
+-- ============================
+-- KOMPONEN UMUM
+-- ============================
+-- Card penuh di area konten (kanan)
+function Fayint:createCard(visible)
+    local C = self.Colors
+    local f = create("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = C.CardBg,
+        BackgroundTransparency = 0.3,
+        Visible = visible ~= false,
+        ZIndex = 3,
+    }, self.content)
+    corner(10, f)
+    self:_gStroke(f, 0.5)
+    return f
+end
+
+function Fayint:createScroll(parent)
+    local C = self.Colors
+    local sc = create("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = C.Accent2,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 4,
+    }, parent)
+    create("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, sc)
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10),
+    }, sc)
+    self:_onTheme(function(c) sc.ScrollBarImageColor3 = c.Accent2 end)
+    return sc
+end
+
+function Fayint:_row(parent, order, height)
+    local C = self.Colors
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, height),
+        LayoutOrder = order,
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.4,
+        ZIndex = 5,
+    }, parent)
+    corner(8, row)
+    self:_gStroke(row, 0.5)
+    return row
+end
+
+-- Tombol terpilih/tidak (tab sidebar & segmented). Selected = solid AccentRed.
+-- Hanya TEKS yang pakai gradient (sapuan warna), tombolnya solid.
+function Fayint:_selectable(parent, o)
+    local C = self.Colors
+    local z = o.zindex or 4
+    local radius = o.radius or 8
+    local leftAlign = o.align == Enum.TextXAlignment.Left
+    local b = create("TextButton", {
+        Size = o.size,
+        Position = o.position,
+        LayoutOrder = o.order,
+        Text = "",
+        AutoButtonColor = false,
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.4,
+        ZIndex = z,
+    }, parent)
+    corner(radius, b)
+
+    local label = create("TextLabel", {
+        Size = UDim2.new(1, -(leftAlign and 14 or 8), 1, 0),
+        Position = UDim2.fromOffset(leftAlign and 10 or 4, 0),
+        BackgroundTransparency = 1,
+        Text = o.text or "",
+        TextColor3 = WHITE,
+        TextTransparency = 0.45,
+        Font = Enum.Font.GothamBold,
+        TextSize = o.textSize or 11,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = o.align or Enum.TextXAlignment.Center,
+        ZIndex = z + 1,
+    }, b)
+    self:_textGradient(label)
+
+    local icon
+    if o.icon then
+        local _, ic = self:_prefixIcon(b, label, o.icon, o.iconColor, 16)
+        icon = ic
+    end
+    local iconProp = icon and (icon:IsA("ImageLabel") and "ImageColor3" or "TextColor3")
+    local iconTrans = icon and (icon:IsA("ImageLabel") and "ImageTransparency" or "TextTransparency")
+    local keepIconColor = o.iconColor ~= nil
+
+    local info = TweenInfo.new(0.18)
+    local on = false
+    local function apply(animate)
+        local function set(obj, props)
+            if animate then tween(obj, info, props)
+            else for k, v in pairs(props) do obj[k] = v end end
+        end
+        set(b, {
+            BackgroundColor3 = on and C.AccentRed or C.GlassBg,
+            BackgroundTransparency = on and 0.15 or 0.4,
+        })
+        set(label, { TextTransparency = on and 0 or 0.45 })
+        if icon then
+            local p = { [iconTrans] = on and 0 or 0.35 }
+            if not keepIconColor then p[iconProp] = on and C.TextPrimary or C.TextSecondary end
+            set(icon, p)
+        end
+    end
+    apply(false)
+    self:_onTheme(function() apply(false) end)
+
+    local obj = { Button = b, Label = label }
+    function obj.Set(v)
+        on = v and true or false
+        apply(true)
+    end
+    return obj
+end
+
+-- Tab sidebar vertikal (kiri) + halaman (kanan).
+-- items: { "Farm", ... } atau { { text="Farm", icon="wheat" }, ... }
+-- return: { Pages, Scrolls, Buttons, Select(i), Get() }
+function Fayint:createTabs(items, onChange)
+    local tabs = { Buttons = {}, Pages = {}, Scrolls = {}, Selected = 0, _sel = {}, _names = {} }
+
+    local function select(i)
+        if type(i) == "string" then i = table.find(tabs._names, i) end
+        if not i or tabs.Selected == i or not tabs.Pages[i] then return end
+        tabs.Selected = i
+        for k in ipairs(tabs.Buttons) do
+            tabs._sel[k].Set(k == i)
+            tabs.Pages[k].Visible = k == i
+        end
+        if onChange then task.spawn(onChange, i, tabs._names[i]) end
+    end
+
+    for i, item in ipairs(items) do
+        if type(item) ~= "table" then item = { text = tostring(item) } end
+        local text = item.text or item.label or ("Tab " .. i)
+        tabs._names[i] = text
+
+        local sel = self:_selectable(self.tabList, {
+            size = UDim2.new(1, 0, 0, LAYOUT.TAB_H),
+            order = i, text = text, textSize = 11,
+            icon = item.icon, iconColor = item.iconColor,
+            align = Enum.TextXAlignment.Left, radius = 8, zindex = 5,
+        })
+        tabs._sel[i] = sel
+        tabs.Buttons[i] = sel.Button
+
+        local page = self:createCard(false)
+        tabs.Pages[i] = page
+        if item.scroll ~= false then
+            tabs.Scrolls[i] = self:createScroll(page)
+        end
+
+        self:_connect(sel.Button.MouseButton1Click, function() select(i) end)
+    end
+
+    tabs.Select = select
+    tabs.Get = function() return tabs.Selected, tabs._names[tabs.Selected] end
+    select(1)
+    return tabs
+end
+
+-- alias kompatibilitas (parent diabaikan: sidebar sekarang bagian dari window)
+function Fayint:createSidebarTabs(_, items, onChange)
+    return self:createTabs(items, onChange)
+end
+
+-- ============================
+-- COLLAPSIBLE
+-- ============================
+function Fayint:createCollapsible(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local open = opts.default ~= false
+    local height = opts.headerHeight or 34
+
+    local box = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = opts.order,
+        BackgroundColor3 = C.CardBg,
+        BackgroundTransparency = 0.1,
+        ZIndex = 4,
+    }, parent)
+    corner(10, box)
+    self:_gStroke(box, 0.5)
+    create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, box)
+
+    local header = create("TextButton", {
+        Size = UDim2.new(1, 0, 0, height),
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.5,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = 1,
+        ZIndex = 5,
+    }, box)
+    corner(10, header)
+
+    local label = self:_label({
+        Size = UDim2.new(1, -40, 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Collapsible",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 6,
+    }, header, true)
+    self:_prefixIcon(header, label, opts.icon, opts.iconColor, opts.iconSize)
+
+    local arrow = create("TextLabel", {
+        Size = UDim2.fromOffset(20, 20),
+        Position = UDim2.new(1, -26, 0.5, -10),
+        BackgroundTransparency = 1,
+        Text = open and "−" or "+",
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 18,
+        ZIndex = 6,
+    }, header)
+
+    local content = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        LayoutOrder = 2,
+        Visible = open,
+        ZIndex = 5,
+    }, box)
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8),
+    }, content)
+    create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) }, content)
+
+    self:_connect(header.MouseButton1Click, function()
+        open = not open
+        content.Visible = open
+        arrow.Text = open and "−" or "+"
+    end)
+
+    return content
+end
+
+-- ============================
+-- BUTTON (solid AccentRed, atau warna custom). Teks tidak pakai gradient.
+-- ============================
+function Fayint:createButton(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local custom = toColor3(opts.color)
+
+    local btn = create("TextButton", {
+        Size = UDim2.new(1, 0, 0, opts.height or 36),
+        LayoutOrder = opts.order,
+        Text = "",
+        BackgroundColor3 = custom or C.AccentRed,
+        BackgroundTransparency = 0.1,
+        AutoButtonColor = false,
+        ClipsDescendants = true,
+        ZIndex = 5,
+    }, parent)
+    corner(8, btn)
+
+    local lbl = create("TextLabel", {
+        Size = UDim2.new(1, -16, 1, 0),
+        Position = UDim2.fromOffset(8, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Button",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = opts.textSize or 12,
+        ZIndex = 7,
+    }, btn)
+    if opts.icon then
+        self:_prefixIcon(btn, lbl, opts.icon, opts.iconColor, opts.iconSize or 18)
+    end
+
+    local function compute()
+        local baseC = custom or C.AccentRed
+        return {
+            normal = { BackgroundColor3 = baseC },
+            hover = { BackgroundColor3 = toColor3(opts.hoverColor) or baseC:Lerp(WHITE, 0.15) },
+            pressed = { BackgroundColor3 = toColor3(opts.pressedColor) or baseC:Lerp(Color3.new(0, 0, 0), 0.25) },
+        }
+    end
+    local states = compute()
+    self:attachPressAnimation(btn, states)
+
+    if not custom then
+        self:_onTheme(function()
+            local s = compute()
+            states.normal, states.hover, states.pressed = s.normal, s.hover, s.pressed
+            btn.BackgroundColor3 = s.normal.BackgroundColor3
+        end)
+    end
+
+    if opts.callback then
+        self:_connect(btn.MouseButton1Click, opts.callback)
+    end
+    return btn, lbl
+end
+
+function Fayint:attachPressAnimation(btn, states)
+    btn.AutoButtonColor = false
+    btn.ClipsDescendants = true
+
+    local hovering, down = false, false
+    local info = TweenInfo.new(0.15)
+
+    local function refresh()
+        local s = states.normal
+        if down then s = states.pressed
+        elseif hovering then s = states.hover end
+        tween(btn, info, s)
+    end
+
+    local function ripple(x, y)
+        local abs, size = btn.AbsolutePosition, btn.AbsoluteSize
+        if size.X == 0 or size.Y == 0 then return end
+        local r = create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale((x - abs.X) / size.X, (y - abs.Y) / size.Y),
+            Size = UDim2.fromScale(0, 0),
+            BackgroundColor3 = WHITE,
+            BackgroundTransparency = 0.5,
+            BorderSizePixel = 0,
+            ZIndex = 6,
+        }, btn)
+        corner(999, r)
+        local t = tween(r, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.fromScale(2.5, 2.5 * size.X / size.Y),
+            BackgroundTransparency = 1,
+        })
+        t.Completed:Once(function() r:Destroy() end)
+    end
+
+    btn.MouseEnter:Connect(function() hovering = true; refresh() end)
+    btn.MouseLeave:Connect(function() hovering, down = false, false; refresh() end)
+    btn.MouseButton1Down:Connect(function() down = true; refresh() end)
+    btn.MouseButton1Up:Connect(function(x, y)
+        down = false
+        refresh()
+        ripple(x or (btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2), y or (btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2))
+    end)
+    return refresh
+end
+
+-- ============================
+-- LABEL
+-- ============================
+function Fayint:createLabel(parent, text, opts)
+    opts = opts or {}
+    local C = self.Colors
+    return self:_label({
+        Size = UDim2.new(1, 0, 0, opts.height or 18),
+        LayoutOrder = opts.order,
+        BackgroundTransparency = 1,
+        Text = text or "",
+        TextColor3 = opts.color or C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = opts.textSize or 11,
+        TextXAlignment = opts.align or Enum.TextXAlignment.Left,
+        TextWrapped = true,
+        ZIndex = 5,
+    }, parent, opts.gradient ~= false and opts.color == nil)
+end
+
+-- ============================
+-- TOGGLE / SWITCH
+-- ============================
+function Fayint:createToggle(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local state = opts.default and true or false
+    local row = self:_row(parent, opts.order, opts.height or 40)
+
+    local label = self:_label({
+        Size = UDim2.new(0.65, -12, 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Toggle",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, row, true)
+    self:_prefixIcon(row, label, opts.icon, opts.iconColor, opts.iconSize)
+
+    local btn = create("TextButton", {
+        Size = UDim2.new(0.28, 0, 0, 28),
+        Position = UDim2.new(0.7, 0, 0.5, -14),
+        Text = state and "ON" or "OFF",
+        BackgroundColor3 = state and C.CopyNormal or C.ResetNormal,
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        AutoButtonColor = false,
+        ZIndex = 6,
+    }, row)
+    corner(6, btn)
+
+    local toggle = { Row = row, Button = btn }
+    function toggle.Set(v, fire)
+        state = v and true or false
+        tween(btn, TweenInfo.new(0.15), { BackgroundColor3 = state and C.CopyNormal or C.ResetNormal })
+        btn.Text = state and "ON" or "OFF"
+        if fire ~= false and opts.onChanged then task.spawn(opts.onChanged, state) end
+    end
+    function toggle.Get() return state end
+
+    self:_connect(btn.MouseButton1Click, function() toggle.Set(not state) end)
+    self:_register(opts.flag, toggle)
+    return toggle
+end
+
+function Fayint:createSwitch(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local state = opts.default and true or false
+    local pillW, pillH = 42, 22
+    local knobSize = pillH - 6
+    local row = self:_row(parent, opts.order, opts.height or 36)
+
+    local label = self:_label({
+        Size = UDim2.new(1, -(pillW + 20), 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Switch",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, row, true)
+    self:_prefixIcon(row, label, opts.icon, opts.iconColor, opts.iconSize)
+
+    local track = create("TextButton", {
+        Size = UDim2.fromOffset(pillW, pillH),
+        Position = UDim2.new(1, -pillW - 10, 0.5, -pillH / 2),
+        Text = "",
+        AutoButtonColor = false,
+        BackgroundColor3 = state and C.AccentRed or C.CardBg,
+        ZIndex = 6,
+    }, row)
+    corner(pillH // 2, track)
+    self:_gStroke(track, 0.5)
+
+    local knob = create("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = state and UDim2.new(1, -knobSize - 3, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+        Size = UDim2.fromOffset(knobSize, knobSize),
+        BackgroundColor3 = C.TextPrimary,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, track)
+    corner(knobSize // 2, knob)
+
+    self:_onTheme(function(c) track.BackgroundColor3 = state and c.AccentRed or c.CardBg end)
+
+    local switch = { Row = row, Track = track, Knob = knob }
+    function switch.Set(v, fire)
+        state = v and true or false
+        tween(track, TweenInfo.new(0.18), { BackgroundColor3 = state and C.AccentRed or C.CardBg })
+        tween(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quad), {
+            Position = state and UDim2.new(1, -knobSize - 3, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+        })
+        if fire ~= false and opts.onChanged then task.spawn(opts.onChanged, state) end
+    end
+    function switch.Get() return state end
+
+    self:_connect(track.MouseButton1Click, function() switch.Set(not state) end)
+    self:_register(opts.flag, switch)
+    return switch
+end
+
+function Fayint:createSegmentedToggle(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local options = opts.options or { "ON", "OFF" }
+    local selected
+    if type(opts.default) == "boolean" then
+        selected = opts.default and 1 or 2
+    else
+        selected = opts.default or 1
+    end
+    local row = self:_row(parent, opts.order, opts.height or 40)
+
+    local segArea
+    if opts.text then
+        local label = self:_label({
+            Size = UDim2.new(0.34, -12, 1, 0),
+            Position = UDim2.new(0, 12, 0, 0),
+            BackgroundTransparency = 1,
+            Text = opts.text,
+            TextColor3 = C.TextPrimary,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 6,
+        }, row, true)
+        self:_prefixIcon(row, label, opts.icon, opts.iconColor, opts.iconSize)
+        segArea = create("Frame", {
+            Size = UDim2.new(0.66, -12, 0, 28), Position = UDim2.new(0.34, 0, 0.5, -14),
+            BackgroundTransparency = 1, ZIndex = 6,
+        }, row)
+    else
+        segArea = create("Frame", {
+            Size = UDim2.new(1, -16, 0, 28), Position = UDim2.new(0, 8, 0.5, -14),
+            BackgroundTransparency = 1, ZIndex = 6,
+        }, row)
+    end
+
+    local n, gap = #options, 4
+    local sels = {}
+    for i, lbl in ipairs(options) do
+        local sel = self:_selectable(segArea, {
+            size = UDim2.new(1 / n, -gap * (n - 1) / n, 1, 0),
+            position = UDim2.new((i - 1) / n, gap * (i - 1) / n, 0, 0),
+            text = lbl, radius = 6, zindex = 7, textSize = 10,
+        })
+        sel.Set(i == selected)
+        sels[i] = sel
+    end
+
+    local toggle = { Row = row, Buttons = {} }
+    for i, s in ipairs(sels) do toggle.Buttons[i] = s.Button end
+
+    local function choose(i, fire)
+        if type(i) == "string" then i = table.find(options, i) end
+        if type(i) ~= "number" or not options[i] then return end
+        local changed = selected ~= i
+        selected = i
+        for k, s in ipairs(sels) do s.Set(k == i) end
+        if (changed or fire == true) and fire ~= false and opts.onChanged then
+            task.spawn(opts.onChanged, selected, options[selected])
+        end
+    end
+
+    toggle.Select = choose
+    toggle.Set = choose
+    toggle.Get = function() return selected, options[selected] end
+    for i, s in ipairs(sels) do
+        self:_connect(s.Button.MouseButton1Click, function() choose(i) end)
+    end
+    self:_register(opts.flag, toggle)
+    return toggle
+end
+
+-- ============================
+-- SLIDER
+-- ============================
+function Fayint:createSlider(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local min = opts.min or 0
+    local max = opts.max or 1
+    local decimals = opts.decimals or 2
+    local suffix = opts.suffix or ""
+    local row = self:_row(parent, opts.order, opts.height or 48)
+
+    self:_label({
+        Size = UDim2.new(1, -82, 0, 18),
+        Position = UDim2.new(0, 12, 0, 6),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Slider",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, row, true)
+
+    local valueLabel = create("TextLabel", {
+        Size = UDim2.new(0, 70, 0, 18),
+        Position = UDim2.new(1, -82, 0, 6),
+        BackgroundTransparency = 1,
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 6,
+    }, row)
+
+    local hit = create("Frame", {
+        Size = UDim2.new(1, -24, 0, 22),
+        Position = UDim2.new(0, 12, 1, -26),
+        BackgroundTransparency = 1,
+        Active = true,
+        ZIndex = 8,
+    }, row)
+    local track = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 6),
+        Position = UDim2.new(0, 0, 0.5, -3),
+        BackgroundColor3 = C.CardBg,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+    }, hit)
+    corner(3, track)
+    local fill = create("Frame", {
+        Size = UDim2.fromScale(0, 1),
+        BackgroundColor3 = C.AccentRed,
+        BorderSizePixel = 0,
+        ZIndex = 6,
+    }, track)
+    corner(3, fill)
+    local knob = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = C.TextPrimary,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, track)
+    corner(7, knob)
+    local knobStroke = create("UIStroke", { Color = C.AccentRed, Thickness = 2 }, knob)
+    self:_onTheme(function(c)
+        fill.BackgroundColor3 = c.AccentRed
+        knobStroke.Color = c.AccentRed
+    end)
+
+    local value = math.clamp(opts.default or min, min, max)
+
+    local function snap(v)
+        if opts.step then v = min + math.floor((v - min) / opts.step + 0.5) * opts.step end
+        local m = 10 ^ decimals
+        return math.clamp(math.floor(v * m + 0.5) / m, min, max)
+    end
+    local function setVisual(v)
+        local frac = (max > min) and math.clamp((v - min) / (max - min), 0, 1) or 0
+        fill.Size = UDim2.fromScale(frac, 1)
+        knob.Position = UDim2.new(frac, 0, 0.5, 0)
+        valueLabel.Text = string.format("%." .. decimals .. "f", v) .. suffix
+    end
+    local slider = { Row = row }
+    function slider.Set(v, fire)
+        v = tonumber(v)
+        if not v then return end
+        value = snap(v)
+        setVisual(value)
+        if fire ~= false and opts.onChanged then task.spawn(opts.onChanged, value) end
+    end
+    function slider.Get() return value end
+
+    setVisual(value)
+    self:_track(hit, function(pos)
+        local size = track.AbsoluteSize.X
+        if size <= 0 then return end
+        slider.Set(min + (max - min) * math.clamp((pos.X - track.AbsolutePosition.X) / size, 0, 1))
+    end)
+    self:_register(opts.flag, slider)
+    return slider
+end
+
+-- ============================
+-- INPUT
+-- ============================
+function Fayint:createInput(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local row = self:_row(parent, opts.order, opts.height or 40)
+
+    self:_label({
+        Size = UDim2.new(0.5, -12, 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Input",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, row, true)
+
+    local box = create("TextBox", {
+        Size = UDim2.new(0.46, 0, 0, 28),
+        Position = UDim2.new(0.52, 0, 0.5, -14),
+        BackgroundColor3 = C.CardBg,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        Text = opts.default ~= nil and tostring(opts.default) or "",
+        PlaceholderText = opts.placeholder or "",
+        PlaceholderColor3 = C.TextSecondary,
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        ClearTextOnFocus = false,
+        ZIndex = 6,
+    }, row)
+    corner(6, box)
+    self:_gStroke(box, 0.5)
+
+    local value = opts.default
+    local obj = { Row = row, Box = box }
+
+    local function commit(fire)
+        local text = box.Text
+        if opts.numeric then
+            local n = tonumber(text)
+            if not n then
+                box.Text = value ~= nil and tostring(value) or ""
+                return
+            end
+            if opts.min and n < opts.min then n = opts.min end
+            if opts.max and n > opts.max then n = opts.max end
+            value = n
+            box.Text = tostring(n)
+        else
+            value = text
+        end
+        if fire ~= false and opts.onChanged then task.spawn(opts.onChanged, value) end
+    end
+
+    self:_connect(box.FocusLost, function() commit(true) end)
+
+    function obj.Get() return value end
+    function obj.Set(v, fire)
+        box.Text = v ~= nil and tostring(v) or ""
+        commit(fire)
+    end
+    self:_register(opts.flag, obj)
+    return obj
+end
+
+-- ============================
+-- COLOR PICKER (kotak SV & hue pakai UIGradient: fungsional, bukan dekorasi)
+-- ============================
+function Fayint:createColorPicker(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local value = toColor3(opts.default) or WHITE
+    local h, s, v = value:ToHSV()
+    local expanded = false
+    local HEAD, BODY = 40, 112
+
+    local row = self:_row(parent, opts.order, HEAD)
+    row.ClipsDescendants = true
+
+    self:_label({
+        Size = UDim2.new(1, -70, 0, HEAD),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = opts.text or "Color",
+        TextColor3 = C.TextPrimary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 6,
+    }, row, true)
+
+    local swatch = create("TextButton", {
+        Size = UDim2.fromOffset(38, 22),
+        Position = UDim2.new(1, -48, 0, 9),
+        BackgroundColor3 = value,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 6,
+    }, row)
+    corner(6, swatch)
+    create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0.5 }, swatch)
+
+    local body = create("Frame", {
+        Position = UDim2.fromOffset(8, HEAD),
+        Size = UDim2.new(1, -16, 0, BODY - 8),
+        BackgroundTransparency = 1,
+        ZIndex = 6,
+    }, row)
+
+    local sv = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 78),
+        BackgroundColor3 = Color3.fromHSV(h, 1, 1),
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 6,
+    }, body)
+    corner(6, sv)
+    local white = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 7 }, sv)
+    corner(6, white)
+    create("UIGradient", { Transparency = NumberSequence.new(0, 1) }, white)
+    local black = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 8 }, sv)
+    corner(6, black)
+    create("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(1, 0) }, black)
+    local svCursor = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(10, 10),
+        BackgroundTransparency = 1,
+        ZIndex = 9,
+    }, sv)
+    corner(5, svCursor)
+    create("UIStroke", { Color = WHITE, Thickness = 2 }, svCursor)
+
+    local hue = create("Frame", {
+        Position = UDim2.fromOffset(0, 88),
+        Size = UDim2.new(1, 0, 0, 12),
+        BackgroundColor3 = WHITE,
+        BorderSizePixel = 0,
+        Active = true,
+        ZIndex = 6,
+    }, body)
+    corner(6, hue)
+    create("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+            ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
+            ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
+            ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
+            ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
+            ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+        }),
+    }, hue)
+    local hueCursor = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(5, 16),
+        BackgroundColor3 = WHITE,
+        BorderSizePixel = 0,
+        ZIndex = 7,
+    }, hue)
+    corner(3, hueCursor)
+    create("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1, Transparency = 0.4 }, hueCursor)
+
+    local obj = { Row = row }
+    local function update(fire)
+        value = Color3.fromHSV(h, s, v)
+        swatch.BackgroundColor3 = value
+        sv.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+        svCursor.Position = UDim2.fromScale(s, 1 - v)
+        hueCursor.Position = UDim2.fromScale(h, 0.5)
+        if fire and opts.onChanged then task.spawn(opts.onChanged, value) end
+    end
+    update(false)
+
+    function obj.Get() return value end
+    function obj.Set(c, fire)
+        c = toColor3(c)
+        if not c then return end
+        h, s, v = c:ToHSV()
+        update(fire ~= false)
+    end
+
+    self:_track(sv, function(pos)
+        local a, sz = sv.AbsolutePosition, sv.AbsoluteSize
+        if sz.X <= 0 or sz.Y <= 0 then return end
+        s = math.clamp((pos.X - a.X) / sz.X, 0, 1)
+        v = 1 - math.clamp((pos.Y - a.Y) / sz.Y, 0, 1)
+        update(true)
+    end)
+    self:_track(hue, function(pos)
+        local a, sz = hue.AbsolutePosition, hue.AbsoluteSize
+        if sz.X <= 0 then return end
+        h = math.clamp((pos.X - a.X) / sz.X, 0, 1)
+        update(true)
+    end)
+
+    self:_connect(swatch.MouseButton1Click, function()
+        expanded = not expanded
+        tween(row, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+            Size = UDim2.new(1, 0, 0, expanded and (HEAD + BODY) or HEAD),
+        })
+    end)
+
+    self:_register(opts.flag, obj)
+    return obj
+end
+
+-- ============================
+-- FOOTER / STATUS
+-- ============================
+function Fayint:createFooter(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local hasTitle = opts.title ~= nil and opts.title ~= ""
+    local hasSub = opts.text ~= nil and opts.text ~= ""
+    local height = opts.height or (hasSub and (hasTitle and 38 or 22) or 20)
+    local align = opts.align or Enum.TextXAlignment.Left
+
+    local row = create("TextButton", {
+        Size = UDim2.new(1, 0, 0, height),
+        LayoutOrder = opts.order,
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 5,
+    }, parent)
+
+    local title
+    if hasTitle then
+        title = self:_label({
+            Size = UDim2.new(1, 0, 0, hasSub and 18 or height),
+            BackgroundTransparency = 1,
+            Text = opts.title,
+            TextColor3 = opts.titleColor or C.TextPrimary,
+            Font = Enum.Font.GothamBold,
+            TextSize = opts.titleSize or 11,
+            TextXAlignment = align,
+            ZIndex = 6,
+        }, row, opts.titleColor == nil)
+        self:_prefixIcon(row, title, opts.icon, opts.iconColor, opts.iconSize)
+    end
+
+    local sub
+    if hasSub then
+        sub = create("TextLabel", {
+            Size = UDim2.new(1, 0, 0, height - (title and 18 or 0)),
+            Position = UDim2.new(0, 0, 0, title and 18 or 0),
+            BackgroundTransparency = 1,
+            Text = opts.text,
+            TextColor3 = opts.textColor or (hasTitle and C.TextSecondary or C.TextPrimary),
+            Font = opts.bold and Enum.Font.GothamBold or Enum.Font.Gotham,
+            TextSize = opts.textSize or (hasTitle and 9 or 11),
+            TextXAlignment = align,
+            TextWrapped = true,
+            ZIndex = 6,
+        }, row)
+        if not title then
+            self:_prefixIcon(row, sub, opts.icon, opts.iconColor, opts.iconSize)
+        end
+    end
+
+    if opts.copy then
+        self:_connect(row.MouseButton1Click, function()
+            if typeof(setclipboard) == "function" then
+                pcall(setclipboard, opts.copy)
+                self:notify(opts.copyTitle or "Disalin", opts.copyText or "Berhasil disalin ke clipboard", "success")
+            else
+                self:notify("Gagal", "Executor tidak mendukung setclipboard", "error")
+            end
+            if opts.onClick then task.spawn(opts.onClick) end
+        end)
+    elseif opts.onClick then
+        self:_connect(row.MouseButton1Click, opts.onClick)
+    end
+
+    return { Row = row, Title = title, Text = sub }
+end
+
+function Fayint:createStatus(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    local height = opts.height or 60
+
+    local box = create("Frame", {
+        Size = UDim2.new(1, 0, 0, height),
+        LayoutOrder = opts.order,
+        BackgroundColor3 = C.GlassBg,
+        BackgroundTransparency = 0.2,
+        ZIndex = 5,
+    }, parent)
+    corner(8, box)
+    self:_gStroke(box, 0.5)
+
+    local title = create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        Position = UDim2.new(0, 0, 0, 6),
+        BackgroundTransparency = 1,
+        Text = opts.title or "STATUS / WAKTU MUNDUR",
+        TextColor3 = C.TextSecondary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        ZIndex = 6,
+    }, box)
+
+    local display = create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, height - 22),
+        Position = UDim2.new(0, 0, 0, 22),
+        BackgroundTransparency = 1,
+        Text = opts.default or "IDLE",
+        TextColor3 = opts.color or C.Gold,
+        Font = Enum.Font.GothamBlack,
+        TextSize = opts.textSize or 22,
+        ZIndex = 6,
+    }, box)
+
+    local status = { Row = box, Title = title, Display = display }
+    local token = 0
+
+    function status.SetText(text, color)
+        display.Text = text
+        if color then display.TextColor3 = color end
+    end
+    function status.StopCountdown() token += 1 end
+    function status.Countdown(seconds, opts2)
+        opts2 = opts2 or {}
+        token += 1
+        local myToken = token
+        local endTime = os.clock() + seconds
+        if opts2.color then display.TextColor3 = opts2.color end
+
+        task.spawn(function()
+            while token == myToken and not self._destroyed do
+                local remaining = endTime - os.clock()
+                if remaining <= 0 then break end
+                display.Text = string.format("%02d : %02d", math.floor(remaining / 60), math.floor(remaining % 60))
+                if opts2.onTick then task.spawn(opts2.onTick, remaining) end
+                task.wait(0.1)
+            end
+            if token == myToken and not self._destroyed then
+                display.Text = opts2.doneText or "DONE"
+                display.TextColor3 = opts2.doneColor or display.TextColor3
+                if opts2.onComplete then task.spawn(opts2.onComplete) end
+            end
+        end)
+    end
+
+    return status
+end
+
+-- ============================
+-- CONFIG MANAGER UI
+-- ============================
+function Fayint:createConfigManager(parent, opts)
+    opts = opts or {}
+    local C = self.Colors
+    if not self.configEnabled then
+        self:createLabel(parent, "Config dimatikan (config = false)", { order = 1 })
+        return nil
+    end
+
+    local order = opts.order or 1
+    local nameInput = self:createInput(parent, {
+        text = "Nama Config", placeholder = "mis. legit", order = order, default = self.configSelected,
+    })
+
+    local btnRow = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 34), LayoutOrder = order + 1, BackgroundTransparency = 1, ZIndex = 5,
+    }, parent)
+    create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+    }, btnRow)
+
+    local saveBtn = self:createButton(btnRow, { text = "Simpan Baru", order = 1, height = 34, callback = function()
+        local name = nameInput.Get()
+        if self:SaveConfig(name, false) then nameInput.Set(self.configSelected, false) end
+    end })
+    saveBtn.Size = UDim2.new(0.5, -3, 1, 0)
+
+    local loadBtn = self:createButton(btnRow, { text = "Muat", order = 2, height = 34, callback = function()
+        self:LoadConfig(nameInput.Get())
+    end })
+    loadBtn.Size = UDim2.new(0.5, -3, 1, 0)
+
+    local autoRow = self:createSwitch(parent, {
+        text = "Auto Save", order = order + 2, default = self.configAutoSave,
+        onChanged = function(v) self:SetAutoSave(v) end,
+    })
+
+    local listBox = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        LayoutOrder = order + 3,
+        BackgroundTransparency = 1,
+        ZIndex = 5,
+    }, parent)
+    create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, listBox)
+
+    local function smallBtn(p, text, x, color, cb)
+        local b = create("TextButton", {
+            Size = UDim2.fromOffset(36, 22),
+            Position = UDim2.new(1, x, 0.5, -11),
+            BackgroundColor3 = color,
+            Text = text,
+            TextColor3 = C.TextPrimary,
+            Font = Enum.Font.GothamBold,
+            TextSize = 9,
+            AutoButtonColor = true,
+            ZIndex = 7,
+        }, p)
+        corner(6, b)
+        b.MouseButton1Click:Connect(cb)
+    end
+
+    local function refresh()
+        for _, c in ipairs(listBox:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+        local names = self:ListConfigs()
+        if #names == 0 then
+            local f = create("Frame", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, ZIndex = 5 }, listBox)
+            create("TextLabel", {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "Belum ada config tersimpan",
+                TextColor3 = C.TextSecondary, Font = Enum.Font.Gotham, TextSize = 10, ZIndex = 6,
+            }, f)
+            return
+        end
+        for i, name in ipairs(names) do
+            local f = create("Frame", {
+                Size = UDim2.new(1, 0, 0, 30), LayoutOrder = i,
+                BackgroundColor3 = C.GlassBg, BackgroundTransparency = name == self.configSelected and 0.15 or 0.45,
+                ZIndex = 5,
+            }, listBox)
+            corner(8, f)
+            create("UIStroke", {
+                Color = name == self.configSelected and C.Accent2 or C.GlassBorder, Thickness = 1,
+                Transparency = name == self.configSelected and 0.2 or 0.6,
+            }, f)
+            local pick = create("TextButton", {
+                Size = UDim2.new(1, -132, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
+                Text = name, TextColor3 = C.TextPrimary, Font = Enum.Font.GothamBold, TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6,
+            }, f)
+            pick.MouseButton1Click:Connect(function() nameInput.Set(name, false) end)
+            smallBtn(f, "Load", -126, C.AccentRed, function() self:LoadConfig(name) end)
+            smallBtn(f, "Save", -86, C.CopyNormal, function() self:SaveConfig(name, true) end)
+            smallBtn(f, "Del", -46, C.ResetNormal, function() self:DeleteConfig(name) end)
+        end
+    end
+
+    table.insert(self._cfgCallbacks, refresh)
+    refresh()
+    return { Refresh = refresh, Input = nameInput, AutoSave = autoRow }
+end
+
+-- ============================
+-- DESTROY
+-- ============================
+function Fayint:destroy()
+    if self._destroyed then return end
+    if self.configEnabled and self.configAutoSave and next(self.Flags) ~= nil then
+        pcall(function() self:_writeConfig(self.configSelected) end)
+    end
+    self._destroyed = true
+    for _, c in ipairs(self._conns) do
+        c:Disconnect()
+    end
+    table.clear(self._conns)
+    pcall(function() self.sg:Destroy() end)
+    pcall(function() if self._notifGui then self._notifGui:Destroy() end end)
+
+    local env = (getgenv and getgenv()) or _G
+    if env.__FayintActive and env.__FayintActive[self.name] == self then
+        env.__FayintActive[self.name] = nil
+    end
+end
+
+return Fayint
